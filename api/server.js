@@ -1,6 +1,6 @@
-// server.js
+// api/server.js
 // Main entry point for Task Board API
-// ENGSE207 - Week 6 Docker Version
+// ENGSE207 - Week 7 Cloud Version (PaaS Ready)
 
 const express = require('express');
 const cors = require('cors');
@@ -9,43 +9,32 @@ const { healthCheck } = require('./src/config/database');
 const taskRoutes = require('./src/routes/taskRoutes');
 const { errorHandler, notFoundHandler } = require('./src/middleware/errorHandler');
 
-// Create Express app
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 // ============================================
-// Middleware
+// 🔍 Debugging Environment (สำคัญมากบน Railway)
 // ============================================
+console.log('--- Environment Check ---');
+console.log("DATABASE_URL Connection:", process.env.DATABASE_URL ? "✅ Set" : "❌ Missing");
+console.log("Port Configuration:", PORT);
+console.log("Node Env:", process.env.NODE_ENV || 'development');
+console.log('-------------------------');
 
-// CORS - อนุญาต requests จาก Nginx
-// app.use(cors({
-//     origin: process.env.CORS_ORIGIN || '*',
-//     methods: ['GET', 'POST', 'PUT', 'DELETE'],
-//     allowedHeaders: ['Content-Type', 'Authorization']
-// }));
-
-console.log("HAS_DATABASE_URL:", !!process.env.DATABASE_URL);
-console.log("PORT:", process.env.PORT);
-console.log("PGHOST:", process.env.PGHOST);
-console.log("PGPORT:", process.env.PGPORT);
-console.log("PGDATABASE:", process.env.PGDATABASE);
-console.log("PGUSER:", process.env.PGUSER ? "***set***" : "(missing)");
-console.log("PGPASSWORD:", process.env.PGPASSWORD ? "***set***" : "(missing)");
-console.log("DATABASE_URL:", process.env.DATABASE_URL ? "***set***" : "(missing)");
-
-
-// CORS configuration - รองรับทั้ง Local และ Railway
+// ============================================
+// 🛡️ CORS Configuration
+// ============================================
+// 
 const corsOptions = {
     origin: function (origin, callback) {
-        // อนุญาต requests ที่ไม่มี origin (เช่น mobile apps, curl)
-        // และ origins ที่อนุญาต
         const allowedOrigins = [
             'http://localhost:3000',
             'http://localhost:8080',
             'https://localhost',
-            /\.railway\.app$/  // อนุญาตทุก subdomain ของ railway.app
+            /\.railway\.app$/  // ✅ อนุญาตทุก URL ที่ลงท้ายด้วย .railway.app
         ];
         
+        // อนุญาต requests ที่ไม่มี origin (เช่น curl หรือเครื่องมือทดสอบ)
         if (!origin) return callback(null, true);
         
         const isAllowed = allowedOrigins.some(allowed => {
@@ -56,8 +45,9 @@ const corsOptions = {
         if (isAllowed) {
             callback(null, true);
         } else {
-            console.log('CORS blocked:', origin);
-            callback(null, true); // อนุญาตทุก origin สำหรับ Lab
+            console.log('⚠️ CORS Blocked Origin:', origin);
+            // สำหรับ Lab นี้ เราจะอนุญาตไปก่อนเพื่อความสะดวกในการ Debug
+            callback(null, true); 
         }
     },
     credentials: true
@@ -65,18 +55,18 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 
-// Body parser
+// ============================================
+// ⚙️ Middleware
+// ============================================
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-
-// Logging
-app.use(morgan('combined'));
+app.use(morgan('dev')); // ใช้ 'dev' เพื่อให้ log สั้นและอ่านง่ายบน Cloud Dashboard
 
 // ============================================
-// Routes
+// 🚀 Routes
 // ============================================
 
-// Health check endpoint (สำหรับ Docker health check)
+// Health check endpoint (Railway จะใช้ตัวนี้ตรวจสอบว่า App รันรอดไหม)
 app.get('/api/health', async (req, res) => {
     const dbHealth = await healthCheck();
     const healthy = dbHealth.status === 'healthy';
@@ -84,97 +74,53 @@ app.get('/api/health', async (req, res) => {
     res.status(healthy ? 200 : 503).json({
         status: healthy ? 'healthy' : 'unhealthy',
         timestamp: new Date().toISOString(),
-        version: '2.0.0',
-        environment: process.env.NODE_ENV || 'development',
         database: dbHealth
     });
 });
 
-// API info
-app.get('/api', (req, res) => {
-    res.json({
-        name: 'Task Board API',
-        version: '2.0.0',
-        description: 'ENGSE207 Week 6 - N-Tier Architecture (Docker)',
-        endpoints: {
-            health: 'GET /api/health',
-            tasks: {
-                list: 'GET /api/tasks',
-                get: 'GET /api/tasks/:id',
-                create: 'POST /api/tasks',
-                update: 'PUT /api/tasks/:id',
-                delete: 'DELETE /api/tasks/:id',
-                stats: 'GET /api/tasks/stats'
-            }
-        }
-    });
-});
-
-app.get("/debug/env", (req, res) => {
+// Endpoint สำหรับการ Debug ตัวแปรสภาพแวดล้อม (มีประโยชน์มากเวลาเชื่อมต่อ DB ไม่ติด)
+app.get("/api/debug/env", (req, res) => {
   res.json({
+    HAS_DATABASE_URL: !!process.env.DATABASE_URL,
     PGHOST: process.env.PGHOST,
     PGPORT: process.env.PGPORT,
     PGDATABASE: process.env.PGDATABASE,
-    HAS_PGUSER: !!process.env.PGUSER,
-    HAS_PGPASSWORD: !!process.env.PGPASSWORD,
-    HAS_DATABASE_URL: !!process.env.DATABASE_URL,
+    NODE_ENV: process.env.NODE_ENV
   });
 });
 
-
-// Task routes
 app.use('/api/tasks', taskRoutes);
 
 // ============================================
-// Error Handling
+// 🛠️ Error Handling
 // ============================================
-
 app.use(notFoundHandler);
 app.use(errorHandler);
 
 // ============================================
-// Start Server
+// 🏁 Start Server
 // ============================================
-
-// Wait for database connection before starting
 const startServer = async () => {
     try {
-        // Test database connection
         const dbHealth = await healthCheck();
+        
         if (dbHealth.status !== 'healthy') {
-            console.error('❌ Database connection failed:', dbHealth.error);
-            console.log('⏳ Waiting for database...');
-            // Retry after 5 seconds
+            console.error('❌ Initial DB connection failed:', dbHealth.error);
+            console.log('⏳ Retrying in 5 seconds...');
             setTimeout(startServer, 5000);
             return;
         }
 
-        // Start Server (listen immediately)
         app.listen(PORT, '0.0.0.0', () => {
-            console.log('=========================================');
-            console.log('🚀 Task Board API Started');
-            console.log('=========================================');
-            console.log(`📡 Server running on port ${PORT}`);
-            console.log(`🌍 Environment: ${process.env.NODE_ENV || 'development'}`);
-            console.log('=========================================');
+            console.log(`
+🚀 Task Board API is Online!
+📡 Port: ${PORT}
+🌍 URL: https://<your-project>.railway.app/api
+            `);
         });
 
-        // (optional) log DB health periodically for visibility
-        setInterval(async () => {
-            try {
-                const dbHealth = await healthCheck();
-                if (dbHealth.status !== 'healthy') {
-                    console.error('❌ DB unhealthy:', dbHealth.error);
-                }
-            } catch (e) {
-                console.error('❌ DB health check error:', e.message);
-            }
-        }, 10000);
-
-
-
     } catch (error) {
-        console.error('❌ Failed to start server:', error.message);
+        console.error('❌ Start server error:', error.message);
         setTimeout(startServer, 5000);
     }
 };
